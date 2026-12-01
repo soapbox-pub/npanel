@@ -126,6 +126,9 @@ enum Command {
     },
 }
 
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 fn main() {
     // A preview script's process, which reads no configuration: nothing of
     // the gateway's is any business of a site's script.

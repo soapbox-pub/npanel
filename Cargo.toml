@@ -66,6 +66,10 @@ secp256k1 = { version = "0.30", features = ["global-context"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
+# The allocator. musl's own hands little of what it frees back: on venus a
+# gateway at a steady ~230 MB of live data held 0.8 GB after 14 hours and
+# 2.3 GB after four days, where jemalloc held under 300 MB after five hours.
+tikv-jemallocator = "0.6"
 tokio = { version = "1", features = ["full"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "logging", "tls12"] }
 tokio-util = { version = "0.7", features = ["codec", "rt"] }

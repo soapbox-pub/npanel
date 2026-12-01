@@ -28,6 +28,10 @@ it is tagged.
   came to about 180 MB for each file, even a small script; several at once
   took the gateway to nearly a gigabyte for moments. The window now fits the
   file: the same bytes come out, for 25 MB on a 500 KB script.
+- The gateway's memory no longer creeps up for as long as it runs. The
+  binary's allocator, musl's, gave little of what it freed back: a gateway
+  holding about 230 MB of data used 2.3 GB after four days. It is jemalloc
+  now.
 
 ## [0.7.2]
 
