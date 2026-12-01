@@ -23,6 +23,11 @@ it is tagged.
   2 MiB rather than 4. Each end sets the windows for what it is sent, so
   upgrading the server fixes downloads, and upgrading an agent fixes uploads
   to its origin.
+- Deploys use far less memory. Compressing a file with brotli set aside a
+  16 MiB window whatever the file's size, and at the slowest setting that
+  came to about 180 MB for each file, even a small script; several at once
+  took the gateway to nearly a gigabyte for moments. The window now fits the
+  file: the same bytes come out, for 25 MB on a 500 KB script.
 
 ## [0.7.2]
 

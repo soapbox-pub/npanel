@@ -68,9 +68,7 @@ impl Encoding {
             Encoding::Br => {
                 let params = brotli::enc::BrotliEncoderParams {
                     quality: if size > BROTLI_SLOW_ABOVE { 5 } else { 11 },
-                    // A window as large as the input, capped at what every
-                    // decoder handles without the large-window extension.
-                    lgwin: 24,
+                    lgwin: brotli_window_bits(size),
                     size_hint: size as usize,
                     ..Default::default()
                 };
@@ -79,6 +77,21 @@ impl Encoding {
             }
         }
     }
+}
+
+/// The smallest brotli window, as `lgwin`, that holds all `size` bytes, capped
+/// at 24, the largest every decoder handles without the large-window extension.
+/// A window past the end of the input finds no more matches, but brotli sizes
+/// its match finder by the window: at 24 a quality-11 pass over a 500 KB script
+/// held 180 MB, where 19 bits held 25 MB for the very same bytes out. A few of
+/// those at once in a deploy were the gateway's largest allocations by far.
+fn brotli_window_bits(size: u64) -> i32 {
+    // A window of `lgwin` bits holds (1 << lgwin) - 16 bytes.
+    let mut lgwin = 10;
+    while lgwin < 24 && (1u64 << lgwin) - 16 < size {
+        lgwin += 1;
+    }
+    lgwin
 }
 
 /// Whether `size` bytes are worth trying to compress at all.
@@ -686,6 +699,26 @@ mod tests {
         assert!(store.delete(sha));
         assert!(!store.has(sha));
         assert!(store.variants(sha).is_none());
+    }
+
+    #[test]
+    fn brotli_window_fits_the_input() {
+        assert_eq!(brotli_window_bits(0), 10);
+        assert_eq!(brotli_window_bits(1008), 10);
+        assert_eq!(brotli_window_bits(1009), 11);
+        assert_eq!(brotli_window_bits(500_000), 19);
+        assert_eq!(brotli_window_bits((1 << 24) - 16), 24);
+        assert_eq!(brotli_window_bits(1 << 30), 24);
+
+        // Every input at the edge of a window still round-trips.
+        for size in [1008, 1009, (1 << 16) - 16, (1 << 16) - 15] {
+            let input: Vec<u8> = (0..size).map(|i| (i * 7 % 251) as u8).collect();
+            let mut compressed = Vec::new();
+            Encoding::Br.compress(&mut &input[..], &mut compressed, size as u64).unwrap();
+            let mut decoded = Vec::new();
+            brotli::BrotliDecompress(&mut &compressed[..], &mut decoded).unwrap();
+            assert_eq!(decoded, input);
+        }
     }
 
     #[test]
