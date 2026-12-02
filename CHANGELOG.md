@@ -4,7 +4,7 @@ Release notes, one section per version. `ngit release publish` takes the
 section matching the tag it publishes, so every release needs one here before
 it is tagged.
 
-## [Unreleased]
+## [0.7.3]
 
 - A page whose name has a dot in it, like `/release-v0.2.html`, can be
   reached at `/release-v0.2`. The dot was taken for an extension, so neither
@@ -32,6 +32,22 @@ it is tagged.
   binary's allocator, musl's, gave little of what it freed back: a gateway
   holding about 230 MB of data used 2.3 GB after four days. It is jemalloc
   now.
+- Onion addresses stay reachable for as long as npanel runs. Every new
+  consensus and change of introduction points started another descriptor
+  upload to directory relays that a failing upload was still retrying, each
+  retry on a circuit of its own; a day or so after a restart that came to
+  about 90 circuits a second, which left Tor too busy to finish uploads, and
+  the onions went unreachable until npanel restarted. Each directory relay
+  now gets one upload at a time. Fixed in Soapbox's fork of Arti.
+- One slow visitor to an onion address no longer holds up the rest. Each
+  connection is now answered in a task of its own; before, while one reply
+  waited on a slow circuit, every other visitor's connection to that onion
+  stalled partway.
+- A site page on the dashboard whose share image doesn't load no longer draws
+  its title over the "Sites" link above it.
+- Dependencies updated past their security advisories: SQLite (bundled, now
+  3.54, for CVE-2026-119375), rustls, webpki, tokio, rustix, ammonia, lru and
+  maxminddb.
 
 ## [0.7.2]
 
