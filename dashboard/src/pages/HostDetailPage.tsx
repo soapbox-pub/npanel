@@ -50,6 +50,9 @@ export function HostDetailPage() {
   const me = useMe();
   const syncHost = useSyncHost();
   const { toast } = useToast();
+  // Kept up here rather than in the banner, because the header lays itself out
+  // around a banner it's given: one that failed must not be given at all.
+  const [failedBanner, setFailedBanner] = useState<string | null>(null);
 
   useSeoMeta({ title: host.data ? `${host.data.hostname} — npanel` : 'npanel' });
 
@@ -89,12 +92,13 @@ export function HostDetailPage() {
   };
 
   const { preview } = data;
+  const banner = preview.image && preview.image !== failedBanner ? preview.image : null;
 
   return (
     <div className="space-y-8">
       <PageHeader
         back={BACK}
-        banner={preview.image && <Banner src={preview.image} />}
+        banner={banner && <Banner src={banner} onError={() => setFailedBanner(banner)} />}
         icon={<SiteIcon hostname={data.hostname} src={preview.icon} className="size-14" />}
         title={<span title={preview.title ?? undefined}>{preview.title ?? data.hostname}</span>}
         subtitle={
@@ -157,15 +161,12 @@ export function HostDetailPage() {
  * for itself, faded out so the page's own text stays readable over it. Left
  * off a phone, where it would push everything that matters below the fold.
  */
-function Banner({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-
+function Banner({ src, onError }: { src: string; onError: () => void }) {
   return (
     <img
       src={src}
       alt=""
-      onError={() => setFailed(true)}
+      onError={onError}
       className="hidden h-52 w-full rounded-2xl object-cover opacity-80 sm:block [mask-image:linear-gradient(to_bottom,black,rgb(0_0_0/0.5)_45%,transparent_90%)]"
     />
   );
