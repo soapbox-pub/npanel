@@ -143,6 +143,7 @@ way — DNS, TLS, backups, and a systemd unit.
 | `npanel make-admin <npub>`                      | Adds or promotes an admin                     |
 | `npanel prune-blobs [--keep N] [--dry-run]`     | Runs the daily prune now                      |
 | `npanel compress-blobs [--dry-run]`             | Stores compressed copies of older blobs       |
+| `npanel import-plausible <host> <visits> <events>` | Imports a site's history from Plausible ([importing](docs/deployment.md#importing-from-plausible)) |
 | `npanel tunnel <server> <port>`                 | Serves a domain from a web server on this machine ([tunnels](docs/deployment.md#tunnels)) |
 
 Each but `tunnel` takes `-c, --config <PATH>` to name the config file. `tunnel`

@@ -107,6 +107,46 @@ const SESSION_COLUMNS: &str = "host_id, start, session_id, user_id, timestamp, e
     duration, is_bounce, referrer, source, channel, utm_medium, utm_source, utm_campaign, utm_content, utm_term, \
     click_id_param, country, region, city, device, browser, browser_version, os, os_version";
 
+/// Write the latest state of each visit, replacing what was there.
+fn upsert_sessions(tx: &rusqlite::Transaction, sessions: &[Session]) -> Result<()> {
+    let placeholders = vec!["?"; 28].join(", ");
+    let mut upsert = tx.prepare_cached(&format!("INSERT OR REPLACE INTO sessions ({SESSION_COLUMNS}) VALUES ({placeholders})"))?;
+    for s in sessions {
+        let a = &s.attributes;
+        upsert.execute(params![
+            s.host_id,
+            s.start,
+            s.id,
+            s.user_id,
+            s.timestamp,
+            s.entry_page,
+            s.exit_page,
+            s.pageviews,
+            s.events,
+            s.duration,
+            s.is_bounce as i64,
+            a.referrer,
+            a.source,
+            a.channel,
+            a.utm_medium,
+            a.utm_source,
+            a.utm_campaign,
+            a.utm_content,
+            a.utm_term,
+            a.click_id_param,
+            a.country,
+            a.region,
+            a.city,
+            a.device,
+            a.browser,
+            a.browser_version,
+            a.os,
+            a.os_version
+        ])?;
+    }
+    Ok(())
+}
+
 /// The connection analytics are written through, which only it holds.
 pub struct AnalyticsStore {
     conn: Connection,
@@ -144,45 +184,46 @@ impl AnalyticsStore {
                     e.scroll_depth
                 ])?;
             }
+        }
+        upsert_sessions(&tx, sessions)?;
+        tx.commit()?;
+        Ok(())
+    }
 
-            let placeholders = vec!["?"; 28].join(", ");
-            let mut upsert = tx.prepare_cached(&format!("INSERT OR REPLACE INTO sessions ({SESSION_COLUMNS}) VALUES ({placeholders})"))?;
-            for s in sessions {
-                let a = &s.attributes;
-                upsert.execute(params![
-                    s.host_id,
-                    s.start,
-                    s.id,
-                    s.user_id,
-                    s.timestamp,
-                    s.entry_page,
-                    s.exit_page,
-                    s.pageviews,
-                    s.events,
-                    s.duration,
-                    s.is_bounce as i64,
-                    a.referrer,
-                    a.source,
-                    a.channel,
-                    a.utm_medium,
-                    a.utm_source,
-                    a.utm_campaign,
-                    a.utm_content,
-                    a.utm_term,
-                    a.click_id_param,
-                    a.country,
-                    a.region,
-                    a.city,
-                    a.device,
-                    a.browser,
-                    a.browser_version,
-                    a.os,
-                    a.os_version
+    /// Write visits and events brought in from elsewhere, in one transaction.
+    /// Each event comes with its id, which the importer derives from the event
+    /// itself rather than drawing at random, so importing the same file twice
+    /// writes each event once.
+    pub fn write_imported(&mut self, events: &[(i64, EventRow)], sessions: &[Session]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        upsert_sessions(&tx, sessions)?;
+        {
+            let mut insert = tx.prepare_cached(
+                "INSERT OR IGNORE INTO events
+                 (host_id, timestamp, id, kind, session_id, user_id, pathname, engagement_time, scroll_depth)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )?;
+            for (id, e) in events {
+                insert.execute(params![
+                    e.host_id,
+                    e.timestamp,
+                    id,
+                    e.kind,
+                    e.session_id,
+                    e.user_id,
+                    e.pathname,
+                    e.engagement_time,
+                    e.scroll_depth
                 ])?;
             }
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// When a site's first event was recorded, if it has any.
+    pub fn first_event(&self, host_id: i64) -> Result<Option<i64>> {
+        Ok(self.conn.query_row("SELECT MIN(timestamp) FROM events WHERE host_id = ?", [host_id], |r| r.get(0))?)
     }
 
     /// Sessions active since `since`, to pick up where a restart left off.

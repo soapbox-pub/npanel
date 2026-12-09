@@ -1,7 +1,8 @@
 //! npanel: a self-hostable gateway for nsites, with a team dashboard.
 //!
 //! `npanel` (or `npanel serve`) runs the gateway; `make-admin`,
-//! `prune-blobs` and `compress-blobs` are the maintenance commands; and
+//! `prune-blobs`, `compress-blobs` and `import-plausible` are the maintenance
+//! commands; and
 //! `npanel tunnel` is the agent that serves a hostname from another machine.
 
 mod analytics;
@@ -111,6 +112,26 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Import a site's history from Plausible, as exported from its
+    /// ClickHouse with the queries in docs/deployment.md
+    ImportPlausible {
+        /// The host to import into, as the dashboard names it
+        hostname: String,
+        /// The site's visits, exported from Plausible's sessions_v2
+        sessions: PathBuf,
+        /// The site's events, exported from Plausible's events_v2
+        events: PathBuf,
+        /// Also import visits recorded on this hostname; may be repeated
+        #[arg(long, value_name = "HOSTNAME")]
+        also: Vec<String>,
+        /// Import only what happened before this day (UTC) [default: when
+        /// npanel began counting the host]
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        before: Option<chrono::NaiveDate>,
+        /// Say what would be imported, and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Serve a hostname on an npanel server from a web server on this machine
     Tunnel {
         /// The npanel server, by its dashboard's hostname
@@ -165,6 +186,11 @@ fn main() {
         Command::MakeAdmin { pubkey } => scripts::make_admin(&config, &log, &pubkey),
         Command::PruneBlobs { keep, dry_run } => scripts::prune_blobs(&config, &log, keep, dry_run),
         Command::CompressBlobs { dry_run } => scripts::compress_blobs(&config, &log, dry_run),
+        Command::ImportPlausible { hostname, sessions, events, also, before, dry_run } => analytics::plausible_import::import_plausible(
+            &config,
+            &log,
+            &analytics::plausible_import::Options { hostname, sessions, events, also, before, dry_run },
+        ),
         Command::Tunnel { .. } => unreachable!("handled before the config is read"),
     };
 

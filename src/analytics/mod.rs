@@ -15,6 +15,7 @@
 pub mod channel;
 pub mod geo;
 pub mod ingest;
+pub mod plausible_import;
 pub mod query;
 pub mod request;
 pub mod salts;

@@ -4,6 +4,14 @@ Release notes, one section per version. `ngit release publish` takes the
 section matching the tag it publishes, so every release needs one here before
 it is tagged.
 
+## [Unreleased]
+
+- `npanel import-plausible` brings a site's history over from a Plausible
+  server, visit for visit, from two files exported from its ClickHouse with
+  the queries in the deployment guide. Only what happened before npanel began
+  counting the site is imported, only on the site's own hostnames unless more
+  are named, and importing again changes nothing.
+
 ## [0.7.3]
 
 - A page whose name has a dot in it, like `/release-v0.2.html`, can be

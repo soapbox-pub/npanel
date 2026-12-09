@@ -843,6 +843,87 @@ Run it before removing `encode` from the site block of your `Caddyfile`, not
 after. It is safe to re-run and skips blobs that already have their copies, so
 there is no harm in leaving it in a maintenance script.
 
+## Importing from Plausible
+
+A site that was counted by a Plausible server before npanel can bring that
+history with it, visit for visit, so its charts reach back past the day npanel
+took over. The import reads two files exported from Plausible's ClickHouse,
+the site's visits and its events, with the queries below; Plausible's own CSV
+export keeps only daily totals, which npanel has no place for.
+
+Find the site's id in Plausible's Postgres:
+
+```sh
+docker compose exec plausible_db psql -U postgres -d plausible_db \
+  -c "SELECT id, domain FROM sites ORDER BY id"
+```
+
+Then, with `SITE` set to that id, export from ClickHouse. Run these where
+`clickhouse-client` can reach it, such as `docker compose exec -T
+plausible_events_db clickhouse-client --param_site="$SITE" -q "…"` in
+Plausible's compose directory:
+
+```sql
+-- visits.tsv: each visit as Plausible last updated it
+SELECT
+  hostname, session_id, user_id,
+  toUnixTimestamp(start) AS start, toUnixTimestamp(timestamp) AS timestamp,
+  entry_page, exit_page, pageviews, events, duration, is_bounce,
+  referrer, referrer_source AS source,
+  utm_medium, utm_source, utm_campaign, utm_content, utm_term, click_id_param,
+  replaceAll(toString(country_code), '\0', '') AS country,
+  region_name AS region, city_name AS city,
+  screen_size AS device, browser, browser_version,
+  operating_system AS os, operating_system_version AS os_version
+FROM plausible_events_db.sessions_v2 FINAL
+WHERE site_id = {site:UInt64} AND sign = 1
+ORDER BY start
+SETTINGS prefer_column_name_to_alias = 1
+FORMAT TabSeparatedWithNames
+```
+
+```sql
+-- events.tsv
+SELECT
+  hostname, name, toUnixTimestamp(timestamp) AS timestamp,
+  user_id, session_id, pathname, engagement_time, scroll_depth
+FROM plausible_events_db.events_v2
+WHERE site_id = {site:UInt64}
+ORDER BY timestamp
+SETTINGS prefer_column_name_to_alias = 1
+FORMAT TabSeparatedWithNames
+```
+
+`FINAL` is what makes each visit one row: Plausible rewrites a visit as it goes
+and leaves ClickHouse to collapse the versions. Copy both files to the npanel
+server, add the site as a host if it isn't one yet, and import:
+
+```sh
+sudo -u npanel npanel import-plausible example.com visits.tsv events.tsv --dry-run
+sudo -u npanel npanel import-plausible example.com visits.tsv events.tsv
+```
+
+On Docker, mount the files into the container and run it with `docker compose
+exec npanel`.
+
+- **Nothing is counted twice.** Only visits that began before npanel's first
+  event for the host are imported. `--before YYYY-MM-DD` sets another cut-off,
+  midnight UTC.
+- **Only the host's own visits.** A Plausible site counts whatever page sends
+  it events, and previews, mirrors and apps sharing its tracker end up in it.
+  The import keeps visits recorded on the hostname, its `www.` twin and its
+  [onion address](#tor), if it has one, and
+  lists how many it left out on each other hostname; `--also <hostname>`
+  imports one of those as well, and may be repeated.
+- **Running it again changes nothing**, so an import cut short can simply be
+  run again.
+- **What doesn't come across:** custom events arrive without their names and
+  properties, which npanel doesn't keep, and channels are worked out again
+  with npanel's rules, which is what Plausible's dashboard did with its own.
+  Plausible's laptops are counted as desktops.
+
+It writes in small batches, and is safe to run while the server is.
+
 ## Troubleshooting
 
 **The dashboard returns 503 "The dashboard has not been built."** Only a
