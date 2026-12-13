@@ -100,6 +100,44 @@ pub fn verify_nip98(
     Ok(event)
 }
 
+/// Auth events already spent on a request that changed something, until they
+/// would have expired anyway.
+///
+/// NIP-98 has no nonce, so a header someone saw — in a proxy's log, a shared
+/// screenshot, a browser extension — works again for the rest of its minute.
+/// Replaying a read hands them a copy of an answer they could have had then,
+/// and refusing one would stop an honest client asking the same thing twice
+/// in a second, which clients do constantly. What must not happen twice is a
+/// host being created, deleted or repointed, so only writes are spent.
+#[derive(Default)]
+pub struct SpentEvents {
+    /// Event id to the moment it expires.
+    spent: parking_lot::Mutex<std::collections::HashMap<String, i64>>,
+}
+
+impl SpentEvents {
+    /// Spend an event, or `false` if it already was. Claimed before the
+    /// request runs, so two copies sent at once can't both get through.
+    pub fn claim(&self, event: &Event, now: i64) -> bool {
+        let mut spent = self.spent.lock();
+        spent.retain(|_, expires| *expires >= now);
+        match spent.entry(event.id.clone()) {
+            std::collections::hash_map::Entry::Occupied(_) => false,
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(event.created_at.saturating_add(MAX_AUTH_AGE));
+                true
+            }
+        }
+    }
+
+    /// Give an event back, for a request that was refused. A client retrying
+    /// after a `409` signs a byte-identical event if it does it in the same
+    /// second, and its first request changed nothing.
+    pub fn release(&self, event: &Event) {
+        self.spent.lock().remove(&event.id);
+    }
+}
+
 /// A signed `Authorization` header: a tunnel agent's, and tests'.
 pub fn sign_nip98(secret: &str, method: &str, url: &str, body: Option<&[u8]>, now: i64) -> String {
     let mut tags = vec![vec!["u".to_string(), url.to_string()], vec!["method".to_string(), method.to_string()]];
@@ -147,5 +185,21 @@ mod tests {
         // Dated so far off that subtracting overflows.
         let ancient = sign_nip98(SECRET, "GET", "https://panel.example.com/api/me", None, i64::MIN);
         assert!(check(&ancient, "GET", "/api/me", b"").unwrap_err().0.contains("expired"));
+    }
+
+    #[test]
+    fn an_event_is_spent_once_until_it_expires() {
+        let header = sign_nip98(SECRET, "DELETE", "https://panel.example.com/api/hosts/x", None, NOW);
+        let event = check(&header, "DELETE", "/api/hosts/x", b"").unwrap();
+        let spent = SpentEvents::default();
+
+        assert!(spent.claim(&event, NOW));
+        assert!(!spent.claim(&event, NOW + 1), "a replay");
+        spent.release(&event);
+        assert!(spent.claim(&event, NOW + 2), "a refused request leaves it unspent");
+
+        let fresh = Event::sign(SECRET, NOW + 120, NIP98_KIND, vec![], "");
+        assert!(spent.claim(&fresh, NOW + 120));
+        assert_eq!(spent.spent.lock().len(), 1, "expired events are forgotten");
     }
 }

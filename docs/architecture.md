@@ -1508,6 +1508,15 @@ matching the body's sha256. The tag is required rather than checked only when
 present: it is the one thing tying a body to the signature, and without it a
 header seen once could be replayed within the minute with any body at all.
 
+The same header with the same body is still a replay, and NIP-98 has no nonce to
+stop it, so a request that changes something spends its event for the rest of
+its minute (`SpentEvents`, `src/auth.rs`). Reads don't: replaying one hands
+over an answer the header's holder could have had already, and refusing it
+would stop an honest client asking the same thing twice in a second. The event
+is claimed before the request runs, so two copies at once can't both get
+through, and given back if the request is refused, since a client retrying
+after a `409` within the second signs a byte-identical event.
+
 The signed `u` tag is compared against `dashboard_host`, not against the URL
 this process sees. Behind a proxy those differ: the client signs
 `https://panel.example.com/api/hosts` while the process receives

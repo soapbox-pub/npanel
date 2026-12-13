@@ -28,7 +28,10 @@ The event needs:
 | `payload` | sha256 of the request body — required only when there is one   |
 
 `created_at` must be within 60 seconds of the server's clock. Each event is for
-one request; sign a fresh one every time.
+one request; sign a fresh one every time. A request that changes something —
+anything but `GET` and `HEAD` — spends its event, and the same event a second
+time gets `401`, unless the first request was refused: a `4xx` or `5xx` changed
+nothing, so its event can be sent again.
 
 The `u` tag is checked against `dashboard_host` and the request path, not
 against the URL the process sees, so a reverse proxy rewriting the scheme or

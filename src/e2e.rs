@@ -347,6 +347,22 @@ async fn a_published_site_is_deployed_built_and_served() {
     let (_, body) = gw.api("GET", "/api/hosts?limit=10&q=%25", None).await;
     assert_eq!(body["total"].as_i64(), Some(0), "a % is looked for, not a wildcard");
 
+    // A signed write works once. One that was refused can be sent again, since
+    // it changed nothing.
+    let signed = |body: &str| {
+        let url = "https://panel.example.com/api/hosts/other.example.com";
+        sign_nip98(ADMIN, "PATCH", url, Some(body.as_bytes()), crate::util::now())
+    };
+    let (refused, applied) = (signed(r#"{ "spa": "yes" }"#), signed(r#"{ "spa": true }"#));
+    for expected in [StatusCode::BAD_REQUEST, StatusCode::BAD_REQUEST] {
+        let (status, ..) = gw.request("PATCH", "panel.example.com", "/api/hosts/other.example.com", &[("authorization", &refused)], Some(r#"{ "spa": "yes" }"#)).await;
+        assert_eq!(status, expected);
+    }
+    for expected in [StatusCode::OK, StatusCode::UNAUTHORIZED] {
+        let (status, ..) = gw.request("PATCH", "panel.example.com", "/api/hosts/other.example.com", &[("authorization", &applied)], Some(r#"{ "spa": true }"#)).await;
+        assert_eq!(status, expected, "the same signed write a second time is a replay");
+    }
+
     let (status, _) = gw.api("DELETE", "/api/hosts/other.example.com", None).await;
     assert_eq!(status, StatusCode::OK);
 
@@ -491,7 +507,7 @@ async fn a_published_site_is_deployed_built_and_served() {
     // Every change was audited.
     let (_, audit) = gw.api("GET", "/api/audit-log", None).await;
     let actions: Vec<&str> = audit["entries"].as_array().unwrap().iter().map(|e| e["action"].as_str().unwrap()).collect();
-    assert_eq!(actions, ["host.update", "host.update", "env.delete", "env.set", "nip05.set", "host.delete", "host.create", "host.create"]);
+    assert_eq!(actions, ["host.update", "host.update", "env.delete", "env.set", "nip05.set", "host.delete", "host.update", "host.create", "host.create"]);
 
     gw.stop().await;
     drop(gw.db);

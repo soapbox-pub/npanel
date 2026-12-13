@@ -20,6 +20,8 @@ it is tagged.
 - The dashboard's list of sites comes a page at a time, searched on the
   server: `GET /api/hosts` takes `limit`, `offset` and `q`, and says how many
   there are in `total`. Without `limit` it still returns every host.
+- A signed request that changes something can't be replayed: the same
+  NIP-98 event a second time gets `401`, unless the first was refused.
 - Adding or retargeting a host fetches its site at once, and the subscription
   is rebuilt a few seconds later for every change that arrived together,
   rather than after each one with a full resync behind it.

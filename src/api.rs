@@ -27,7 +27,7 @@ use serde_json::{json, Map, Value};
 use crate::analytics::query::engine::QueryHost;
 use crate::analytics::{Analytics, Answer};
 use crate::app::ClientAddress;
-use crate::auth::verify_nip98;
+use crate::auth::{verify_nip98, SpentEvents};
 use crate::builds::current_build;
 use crate::db::{BuildKind, DeployStatus, Db, Host, HostBuild, Role, SiteEvent, Tunnel, HOST_COLUMNS, SITE_EVENT_COLUMNS, TUNNEL_COLUMNS};
 use crate::deploy::Deployments;
@@ -258,7 +258,9 @@ pub fn router(deps: Deps) -> Router {
         .route("/api/tunnels", get(list_tunnels))
         .route("/api/tunnels/requests/{code}", get(get_tunnel_request).post(approve_tunnel).delete(deny_tunnel))
         .route("/api/tunnels/{hostname}", get(get_tunnel).patch(update_tunnel).delete(delete_tunnel))
-        .route_layer(axum::middleware::from_fn_with_state(deps.clone(), authenticate));
+        // One store for every route: an event replayed on another route is
+        // still a replay.
+        .route_layer(axum::middleware::from_fn_with_state((deps.clone(), Arc::new(SpentEvents::default())), authenticate));
 
     public
         .merge(private)
@@ -308,23 +310,30 @@ async fn gate(State(deps): State<Deps>, request: Request, next: Next) -> Reply {
     with_cors(response)
 }
 
-/// NIP-98, from a pubkey with a row in `users`, on every private route.
-async fn authenticate(State(deps): State<Deps>, Extension(body): Extension<RawBody>, request: Request, next: Next) -> Reply {
+/// NIP-98, from a pubkey with a row in `users`, on every private route. A
+/// request that changes something spends its event: see [`SpentEvents`].
+async fn authenticate(
+    State((deps, spent)): State<(Deps, Arc<SpentEvents>)>,
+    Extension(body): Extension<RawBody>,
+    request: Request,
+    next: Next,
+) -> Reply {
     let (mut parts, body_stream) = request.into_parts();
     let path_and_query = parts.uri.path_and_query().map_or(parts.uri.path(), |pq| pq.as_str());
+    let now = crate::util::now();
     let event = match verify_nip98(
         parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()),
         parts.method.as_str(),
         path_and_query,
         &body.0,
         &deps.dashboard_host,
-        crate::util::now(),
+        now,
     ) {
         Ok(event) => event,
         Err(e) => return json_reply(StatusCode::UNAUTHORIZED, json!({ "error": e.0 })),
     };
 
-    let pubkey = event.pubkey;
+    let pubkey = event.pubkey.clone();
     let user = deps
         .db
         .call(move |conn| {
@@ -334,14 +343,22 @@ async fn authenticate(State(deps): State<Deps>, Extension(body): Extension<RawBo
                 .optional()?)
         })
         .await;
-    match user {
-        Ok(Some(user)) => {
-            parts.extensions.insert(user);
-            next.run(Request::from_parts(parts, body_stream)).await
-        }
-        Ok(None) => ApiError::Forbidden("This account has no access to npanel. Ask an admin to add you.").into_response(),
-        Err(e) => ApiError::Internal(e).into_response(),
+    let user = match user {
+        Ok(Some(user)) => user,
+        Ok(None) => return ApiError::Forbidden("This account has no access to npanel. Ask an admin to add you.").into_response(),
+        Err(e) => return ApiError::Internal(e).into_response(),
+    };
+
+    let writes = !matches!(parts.method, Method::GET | Method::HEAD);
+    if writes && !spent.claim(&event, now) {
+        return ApiError::Unauthorized("That request has already been made. Sign a new token for each one.".into()).into_response();
     }
+    parts.extensions.insert(user);
+    let response = next.run(Request::from_parts(parts, body_stream)).await;
+    if writes && (response.status().is_client_error() || response.status().is_server_error()) {
+        spent.release(&event);
+    }
+    response
 }
 
 fn with_cors(mut response: Reply) -> Reply {
