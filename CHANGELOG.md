@@ -6,6 +6,21 @@ it is tagged.
 
 ## [Unreleased]
 
+- A site just published no longer waits behind sites that keep failing to
+  deploy. Deploys take turns, and a version whose blobs are gone could hold
+  the queue for half an hour an attempt; new versions now go first, and a
+  version that has spent its attempts is left out of the resync for longer
+  each time it fails, up to six hours. A new manifest, *Check for a new
+  version*, or new fallback servers still try it at once.
+- The resync asks for an author's sites a hundred at a time rather than one by
+  one, and the live subscription splits many authors across several filters
+  and watches at most `max_subscription_relays` relays (32 unless changed),
+  keeping the configured relays and the ones the most authors list. A gateway
+  with thousands of sites finishes a pass in a few dozen queries.
+- Adding or retargeting a host fetches its site at once, and the subscription
+  is rebuilt a few seconds later for every change that arrived together,
+  rather than after each one with a full resync behind it.
+
 - `npanel import-plausible` brings a site's history over from a Plausible
   server, visit for visit, from two files exported from its ClickHouse with
   the queries in the deployment guide. Only what happened before npanel began

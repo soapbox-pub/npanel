@@ -83,6 +83,9 @@ settings! {
     deploy_attempts: i64,
     /// Seconds between full manifest re-fetches from relays.
     resync_interval: i64,
+    /// Most relays the live subscription watches. The configured relays are
+    /// always among them; the rest are the ones the most authors list.
+    max_subscription_relays: i64,
     /// Ready versions kept per site when the daily prune runs, or 0 to keep
     /// every one.
     keep_versions: i64,
@@ -141,6 +144,7 @@ impl Default for SettingsValues {
             max_site_files: 50_000,
             deploy_attempts: 3,
             resync_interval: 600,
+            max_subscription_relays: 32,
             keep_versions: 20,
             dns_targets: vec![],
             allowed_host_suffixes: vec![],
@@ -333,6 +337,7 @@ fn validate(key: &str, value: &Value) -> Result<Value, String> {
         "max_site_files" => integer(value, 1, 1_000_000),
         "deploy_attempts" => integer(value, 1, 10),
         "resync_interval" => integer(value, 60, 86_400),
+        "max_subscription_relays" => integer(value, 1, 500),
         "keep_versions" => integer(value, 0, 1000),
         "dns_targets" => {
             let targets = strings(value, |s| dns_target(s.trim()))?;

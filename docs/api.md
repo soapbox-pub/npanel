@@ -1034,6 +1034,7 @@ once: `401` if this one already has.
     "max_site_files": 50000,
     "deploy_attempts": 3,
     "resync_interval": 600,
+    "max_subscription_relays": 32,
     "dns_targets": [],
     "allowed_host_suffixes": [],
     "tls_check_limit_per_host": 60,

@@ -228,7 +228,25 @@ headers).
    site's newest manifest. This is the backstop for anything missed during relay
    downtime or a restart.
 3. **Explicit triggers** — adding or retargeting a host, or a site's *Check for
-   a new version* button, which calls `POST /api/hosts/:hostname/sync`.
+   a new version* button, which calls `POST /api/hosts/:hostname/sync`. Each
+   fetches that one site.
+
+All three are shaped by how many sites a gateway holds, which matters past a
+few hundred:
+
+- **The resync batches by author.** A manifest is addressable, so a relay holds
+  one per site and a single filter can name a hundred of an author's sites.
+  Asking site by site costs a round trip each, which a gateway serving a few
+  thousand sites can't finish inside one `resync_interval`. Batches stop at the
+  author, because relays are chosen per author from their own list.
+- **The subscription is split and capped.** Authors are split across filters
+  and filters across REQs, since relays refuse both past a point, and the
+  authors' relays are capped by `max_subscription_relays`, keeping those the
+  most authors name.
+- **Host changes are collected before they're applied.** Applying one rebuilds
+  the subscription, relay list lookups included, so changes arriving together
+  are applied together a few seconds later. Nobody waits on that: a new host's
+  site is fetched on its own, at once.
 
 A manifest for a site nobody has configured is ignored. One that is configured
 is stored verbatim in `site_events`, its `path` tags are expanded into
@@ -278,7 +296,18 @@ A deploy that fails is tried again — `deploy_attempts` times, three by default
 waiting five seconds and then ten — before npanel leaves it to the resync timer.
 The queue orders versions by when they may next be attempted, so a version
 waiting out its backoff never delays one that is ready to go, and only an
-otherwise empty queue actually sleeps. Retries are free of any special
+otherwise empty queue actually sleeps.
+
+Deploys go one at a time, so what goes first matters. A version that has
+failed is mostly one whose blobs no server has any more, and its attempts are
+the slowest work there is: every missing blob asked of every server, some of
+which time out. So a version nobody has tried yet — a manifest that just
+arrived, or one somebody asked for — goes ahead of every retry, and a deploy
+gives up once sixteen blobs in a row have come from nowhere. A version whose
+run of attempts is spent is left out of the resync for one interval, then two,
+doubling up to six hours (`DeployQueue`, `src/sync.rs`). Without that, a site
+that had been missing most of its blobs for months held the one deploy lane
+for half an hour at a time, every time the resync came round. Retries are free of any special
 bookkeeping because the blob store is content-addressed: whatever an attempt
 managed to download is still there, so the next one asks only for what is
 missing. The attempt count lives in memory and covers one run, so a resync or a

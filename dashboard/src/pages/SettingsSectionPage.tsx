@@ -54,6 +54,7 @@ interface Draft {
   maxSiteFiles?: string;
   deployAttempts?: string;
   resyncInterval?: string;
+  maxSubscriptionRelays?: string;
   keepVersions?: string;
   allowedHostSuffixes?: string;
   dnsTargets?: string;
@@ -105,6 +106,7 @@ export function SettingsSectionPage() {
   const maxSiteFiles = draft.maxSiteFiles ?? String(current?.max_site_files ?? '');
   const deployAttempts = draft.deployAttempts ?? String(current?.deploy_attempts ?? '');
   const resyncInterval = draft.resyncInterval ?? String(current?.resync_interval ?? '');
+  const maxSubscriptionRelays = draft.maxSubscriptionRelays ?? String(current?.max_subscription_relays ?? '');
   const keepVersions = draft.keepVersions ?? String(current?.keep_versions ?? '');
   const allowedHostSuffixes = draft.allowedHostSuffixes ?? current?.allowed_host_suffixes.join('\n') ?? '';
   const dnsTargets = draft.dnsTargets ?? current?.dns_targets.join('\n') ?? '';
@@ -135,6 +137,7 @@ export function SettingsSectionPage() {
         max_site_files: Number(maxSiteFiles),
         deploy_attempts: Number(deployAttempts),
         resync_interval: Number(resyncInterval),
+        max_subscription_relays: Number(maxSubscriptionRelays),
         keep_versions: Number(keepVersions),
         allowed_host_suffixes: lines(allowedHostSuffixes),
         dns_targets: lines(dnsTargets),
@@ -317,9 +320,19 @@ export function SettingsSectionPage() {
             onChange={(value) => setDraft({ ...draft, resyncInterval: value })}
           />
           <NumberRow
+            id="max-subscription-relays"
+            label="Relays watched at most"
+            description="For new deploys, as they're published. Your relays are always watched; the rest are the ones the most authors use."
+            unit="relays"
+            min={1}
+            max={500}
+            value={maxSubscriptionRelays}
+            onChange={(value) => setDraft({ ...draft, maxSubscriptionRelays: value })}
+          />
+          <NumberRow
             id="deploy-attempts"
             label="Attempts before giving up"
-            description="Until the next check. Each retry waits twice as long."
+            description="Then it waits for a later check, longer each time it fails. Each retry waits twice as long."
             min={1}
             max={10}
             value={deployAttempts}

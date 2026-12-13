@@ -80,6 +80,7 @@ const SETTINGS: Record<string, { label: string; format?: (value: unknown) => str
   max_site_files: { label: 'Most files in a site' },
   deploy_attempts: { label: 'Attempts before giving up' },
   resync_interval: { label: 'Check relays every', format: (value) => `${value} seconds` },
+  max_subscription_relays: { label: 'Relays watched at most' },
   dns_targets: { label: 'DNS target' },
   allowed_host_suffixes: { label: 'Allowed domains' },
   tls_check_limit_per_host: { label: 'Certificates per domain', format: (value) => `${value} an hour` },

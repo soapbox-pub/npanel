@@ -192,6 +192,7 @@ export interface Settings {
   max_site_files: number;
   deploy_attempts: number;
   resync_interval: number;
+  max_subscription_relays: number;
   /** Ready versions kept per site by the daily prune, or 0 for every one. */
   keep_versions: number;
   dns_targets: string[];

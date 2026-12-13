@@ -242,9 +242,18 @@ that is momentarily busy. A version sitting out its wait holds up nothing: other
 versions deploy while it waits.
 
 Attempts are counted per run, not for the lifetime of a version. Once a run is
-spent, `resync_interval` still brings the version back — which is what lets a
-site recover on its own when a Blossom server holding its blobs comes back hours
-later.
+spent, the resync still brings the version back — which is what lets a site
+recover on its own when a Blossom server holding its blobs comes back hours
+later. It waits one `resync_interval` before the first time, then twice that,
+doubling up to six hours: a version that keeps failing is mostly one whose blobs
+no server has any more, and deploys take turns. A new manifest for the site, its
+*Check for a new version* button, or a change to the fallback servers or size
+limits tries it again at once.
+
+Deploys go one at a time, and a version that just arrived goes ahead of any
+version being retried, so somebody publishing a site never waits behind another
+that has been failing for weeks. A deploy also stops trying once sixteen blobs
+in a row have come back from no server.
 
 ### `resync_interval`
 
@@ -255,6 +264,23 @@ The live subscription normally catches new deploys within seconds; this is the
 backstop for manifests missed during relay downtime or a restart. Lowering it
 makes npanel notice sooner at the cost of more relay traffic. Changing it
 re-arms the timer immediately.
+
+A pass costs one relay query per author per hundred sites rather than one per
+site, so it scales with how many people publish on the gateway rather than with
+how many sites they hold.
+
+### `max_subscription_relays`
+
+Default `32`, allowed range 1–500. The most relays the live subscription
+connects to at once.
+
+Each site's author is watched on their own NIP-65 write relays as well as on
+`relays`, because that is where they publish. Without a cap, a gateway serving
+hundreds of authors would hold a connection to every relay any of them ever
+listed. The relays in `relays` are always watched, whatever the cap; it limits
+the authors' relays, keeping the ones the most authors list, so what falls off
+the end is what the fewest sites depend on. Their new deploys are still found by
+the next resync.
 
 ### `keep_versions`
 

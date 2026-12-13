@@ -51,6 +51,10 @@ pub trait NostrSource: Send + Sync {
     /// The newest manifest event for a site, if any relay has one.
     fn fetch_manifest<'a>(&'a self, address: &'a NsiteAddress, cancel: &'a CancellationToken) -> BoxFuture<'a, Option<Event>>;
 
+    /// The newest manifest of each of some sites, all one author's, in one
+    /// round trip.
+    fn fetch_manifests<'a>(&'a self, sites: &'a [NsiteAddress], cancel: &'a CancellationToken) -> BoxFuture<'a, Vec<Event>>;
+
     /// Write relays for many authors in one round trip.
     fn authors_relays<'a>(&'a self, pubkeys: &'a [String], cancel: &'a CancellationToken) -> BoxFuture<'a, HashMap<String, Vec<String>>>;
 
@@ -180,6 +184,17 @@ impl NostrSource for NostrService {
         })
     }
 
+    fn fetch_manifests<'a>(&'a self, sites: &'a [NsiteAddress], cancel: &'a CancellationToken) -> BoxFuture<'a, Vec<Event>> {
+        Box::pin(async move {
+            let Some(pubkey) = sites.first().map(|site| site.pubkey.clone()) else {
+                return Vec::new();
+            };
+            let author_relays = self.get_authors_relays(std::slice::from_ref(&pubkey), cancel).await.remove(&pubkey).unwrap_or_default();
+            let events = self.query(manifests_filters(sites), &author_relays, cancel).await;
+            newest_per_site(&events, sites)
+        })
+    }
+
     fn authors_relays<'a>(&'a self, pubkeys: &'a [String], cancel: &'a CancellationToken) -> BoxFuture<'a, HashMap<String, Vec<String>>> {
         Box::pin(self.get_authors_relays(pubkeys, cancel))
     }
@@ -213,6 +228,38 @@ pub fn manifest_filter(address: &NsiteAddress, since: Option<i64>) -> Filter {
         since,
         ..Default::default()
     }
+}
+
+/// Filters matching the manifests of some sites, all one author's: one per
+/// kind, naming every `d` tag of that kind at once. A manifest is addressable,
+/// so relays hold one per site and the filter needs no `limit`.
+pub fn manifests_filters(sites: &[NsiteAddress]) -> Vec<Filter> {
+    let mut filters: Vec<Filter> = Vec::new();
+    for site in sites {
+        let filter = match filters.iter_mut().find(|filter| filter.kinds == [site.kind]) {
+            Some(filter) => filter,
+            None => {
+                filters.push(Filter { kinds: vec![site.kind], authors: vec![site.pubkey.clone()], ..Default::default() });
+                filters.last_mut().expect("just pushed")
+            }
+        };
+        if site.kind == NAMED_SITE_KIND && !filter.d.contains(&site.identifier) {
+            filter.d.push(site.identifier.clone());
+        }
+    }
+    filters
+}
+
+/// The newest of some events for each of `sites`, leaving out any event for
+/// a site nobody asked about.
+fn newest_per_site(events: &[Event], sites: &[NsiteAddress]) -> Vec<Event> {
+    sites
+        .iter()
+        .filter_map(|site| {
+            let matching: Vec<&Event> = events.iter().filter(|event| crate::manifest::manifest_address(event) == *site).collect();
+            latest(&matching).cloned()
+        })
+        .collect()
 }
 
 /// The URL a blob would live at on a Blossom server.
@@ -285,6 +332,31 @@ mod tests {
         assert_eq!(blob_url("https://b.example.com/prefix/", "x"), "https://b.example.com/prefix/x");
         assert_eq!(normalize_server("https://b.example.com/prefix").as_deref(), Some("https://b.example.com/prefix/"));
         assert_eq!(normalize_server("wss://b.example.com"), None);
+    }
+
+    #[test]
+    fn one_filter_per_kind_names_every_site() {
+        let author = "a".repeat(64);
+        let site = |kind, identifier: &str| NsiteAddress { pubkey: author.clone(), kind, identifier: identifier.into() };
+        let sites =
+            [site(NAMED_SITE_KIND, "blog"), site(crate::nsite_address::ROOT_SITE_KIND, ""), site(NAMED_SITE_KIND, "docs"), site(NAMED_SITE_KIND, "blog")];
+        let filters = manifests_filters(&sites);
+        assert_eq!(filters.len(), 2);
+        assert_eq!((filters[0].kinds.as_slice(), filters[0].d.as_slice()), (&[NAMED_SITE_KIND][..], &["blog".to_string(), "docs".to_string()][..]));
+        assert_eq!((filters[1].kinds.as_slice(), filters[1].d.len()), (&[crate::nsite_address::ROOT_SITE_KIND][..], 0));
+        assert!(filters.iter().all(|filter| filter.authors == [author.clone()] && filter.limit.is_none()));
+    }
+
+    #[test]
+    fn keeps_the_newest_manifest_of_each_site_asked_about() {
+        let key = "0000000000000000000000000000000000000000000000000000000000000003";
+        let manifest = |identifier: &str, created_at| Event::sign(key, created_at, NAMED_SITE_KIND, vec![vec!["d".into(), identifier.into()]], "");
+        let (old, new, other, stranger) = (manifest("blog", 1), manifest("blog", 2), manifest("docs", 1), manifest("unasked", 5));
+        let pubkey = new.pubkey.clone();
+        let site = |identifier: &str| NsiteAddress { pubkey: pubkey.clone(), kind: NAMED_SITE_KIND, identifier: identifier.into() };
+
+        let kept = newest_per_site(&[old, new.clone(), other.clone(), stranger], &[site("blog"), site("docs"), site("missing")]);
+        assert_eq!(kept.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), [new.id.as_str(), other.id.as_str()]);
     }
 
     #[tokio::test]

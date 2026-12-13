@@ -749,6 +749,9 @@ async fn create_host(State(deps): State<Deps>, user: AuthUser, Extension(body): 
     // Before the response, so the row staff were just told about is served.
     deps.serve_cache.clear();
     deps.deployments.hosts_changed();
+    // Fetched now rather than left to the subscription, which takes a moment
+    // to notice a new host and only ever sees manifests published after it.
+    deps.deployments.sync_site(host.address());
     deps.tor.hosts_changed();
     if let Some(tls) = &deps.tls {
         tls.hosts_changed();
@@ -877,6 +880,9 @@ async fn update_host(State(deps): State<Deps>, user: AuthUser, Extension(body): 
     let changed = |key: &str| patch.iter().any(|(k, _)| *k == key);
     if changed("pubkey") || changed("enabled") {
         deps.deployments.hosts_changed();
+        if updated.enabled {
+            deps.deployments.sync_site(updated.address());
+        }
     }
     // Every edit, rather than the ones that feed a build: the builder hashes
     // what the build is made of and does nothing if that didn't change.

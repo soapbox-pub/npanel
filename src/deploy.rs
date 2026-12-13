@@ -124,8 +124,7 @@ impl Deployer {
 
 impl Deployments for Deployer {
     fn hosts_changed(&self) {
-        let sync = self.sync.clone();
-        tokio::spawn(async move { sync.hosts_changed().await });
+        self.sync.hosts_changed();
     }
 
     fn rebuild(&self, host_ids: Vec<i64>) {

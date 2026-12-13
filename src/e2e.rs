@@ -58,6 +58,16 @@ impl NostrSource for FakeNostr {
         })
     }
 
+    fn fetch_manifests<'a>(&'a self, sites: &'a [NsiteAddress], cancel: &'a CancellationToken) -> BoxFuture<'a, Vec<Event>> {
+        Box::pin(async move {
+            let mut found = Vec::new();
+            for site in sites {
+                found.extend(self.fetch_manifest(site, cancel).await);
+            }
+            found
+        })
+    }
+
     fn authors_relays<'a>(&'a self, _: &'a [String], _: &'a CancellationToken) -> BoxFuture<'a, HashMap<String, Vec<String>>> {
         Box::pin(async { HashMap::new() })
     }
@@ -557,7 +567,7 @@ async fn a_failed_deploy_is_retried_with_backoff_then_left_to_the_next_sync() {
     eventually("the attempts running out", async || {
         gw.api("GET", "/api/hosts/flaky.example.com", None).await.1["host"]["latest"]["error"]
             .as_str()
-            .is_some_and(|error| error.contains("Attempt 3 of 3. The next sync will try again."))
+            .is_some_and(|error| error.contains("Attempt 3 of 3. A later sync will try again."))
     })
     .await;
 
