@@ -262,15 +262,22 @@ or after either fails. A failed build says why in the version's deploy log.
 ### `GET /api/hosts`
 
 ```json
-{ "hosts": [...], "other_sites": [{ "hostname": "example.org" }] }
+{ "hosts": [...], "total": 2, "other_sites": [{ "hostname": "example.org" }] }
 ```
+
+Every host, or with `limit` (1–200) a page of them starting at `offset`, and
+`total` counting the lot. `q` narrows both to hostnames containing it, matched
+literally and ignoring case. On a gateway with thousands of sites the whole
+list is a large answer, each host's details read to make it, so a client that
+polls should page.
 
 `hosts` is ordered by hostname; staff see only the hosts granted to them. Each
 host carries a `preview` — `title`, `description`, `image` and `icon`, exactly
 as [`/api/sites`](#get-apisites) describes them — whether or not it is listed.
 `other_sites` names what else the gateway serves, on exactly the terms
 `/api/sites` does — so it is empty when `public_site_list` is off, and always
-empty for an admin, whose `hosts` already holds everything.
+empty for an admin, whose `hosts` already holds everything. It doesn't page, so
+it comes with the whole list or the first page only.
 
 ### `POST /api/hosts`
 

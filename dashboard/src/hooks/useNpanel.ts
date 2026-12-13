@@ -1,10 +1,10 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useApi } from '@/hooks/useApi';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useServer } from '@/hooks/useServer';
 import { fetchInstance, fetchSites } from '@/lib/api';
-import type { HostPatch, Settings, TunnelPatch } from '@/lib/api-types';
+import type { HostPatch, HostsPage, Settings, TunnelPatch } from '@/lib/api-types';
 
 /** Poll while a deploy could be in progress, so progress bars actually move. */
 const LIVE_INTERVAL = 5000;
@@ -98,14 +98,34 @@ export function useResolvedAddress(address: string | undefined) {
   });
 }
 
-export function useHosts() {
+/** A page of the sites this user manages, kept fresh while deploys could be running. */
+export function useHosts(page: HostsPage) {
   const api = useApi();
 
   return useQuery({
-    queryKey: useKey('hosts'),
-    queryFn: () => api!.hosts(),
+    queryKey: useKey('hosts', page.q, page.limit, page.offset),
+    queryFn: () => api!.hosts(page),
     enabled: !!api,
     refetchInterval: LIVE_INTERVAL,
+    // Searching or turning a page keeps the last answer on screen until the
+    // next one arrives, rather than flashing back to skeletons.
+    placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * Every site's icon by hostname, for pages that name sites in passing. Read
+ * once in a while rather than polled: on a gateway with thousands of sites the
+ * whole list is a big answer, and an icon seldom changes.
+ */
+export function useHostIcons() {
+  const api = useApi();
+
+  return useQuery({
+    queryKey: useKey('host-icons'),
+    queryFn: async () => new Map((await api!.hosts()).hosts.map((host) => [host.hostname, host.preview.icon])),
+    enabled: !!api,
+    staleTime: 5 * 60 * 1000,
   });
 }
 

@@ -335,6 +335,18 @@ async fn a_published_site_is_deployed_built_and_served() {
     assert_eq!((status, body["error"].as_str()), (StatusCode::CONFLICT, Some("docs.example.com is already configured.")));
     let (status, _) = gw.api("PATCH", "/api/hosts/other.example.com", Some(serde_json::json!({ "spa": "yes" }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The list comes whole, or a page at a time, searched by name.
+    let names = |body: &serde_json::Value| body["hosts"].as_array().unwrap().iter().map(|h| h["hostname"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let (_, body) = gw.api("GET", "/api/hosts", None).await;
+    assert_eq!((names(&body), body["total"].as_i64()), (vec!["docs.example.com".into(), "other.example.com".into()], Some(2)));
+    let (_, body) = gw.api("GET", "/api/hosts?limit=1&offset=1", None).await;
+    assert_eq!((names(&body), body["total"].as_i64()), (vec!["other.example.com".into()], Some(2)));
+    let (_, body) = gw.api("GET", "/api/hosts?limit=10&q=%20OTHER%20", None).await;
+    assert_eq!((names(&body), body["total"].as_i64()), (vec!["other.example.com".into()], Some(1)));
+    let (_, body) = gw.api("GET", "/api/hosts?limit=10&q=%25", None).await;
+    assert_eq!(body["total"].as_i64(), Some(0), "a % is looked for, not a wildcard");
+
     let (status, _) = gw.api("DELETE", "/api/hosts/other.example.com", None).await;
     assert_eq!(status, StatusCode::OK);
 

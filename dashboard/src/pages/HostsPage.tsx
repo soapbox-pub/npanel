@@ -1,5 +1,5 @@
 import { useSeoMeta } from '@unhead/react';
-import { ArrowDownRight, ArrowUpRight, Bug, Globe, Search } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Bug, ChevronLeft, ChevronRight, Globe, Search } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -8,9 +8,11 @@ import { PageHeader } from '@/components/PageHeader';
 import { SiteIcon } from '@/components/SiteIcon';
 import { SiteStatus } from '@/components/SiteStatus';
 import { Sparkline } from '@/components/Sparkline';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useSparklines } from '@/hooks/useAnalytics';
+import { useDebounce } from '@/hooks/useDebounce';
 import { useErrorsSummary } from '@/hooks/useErrors';
 import { useHosts } from '@/hooks/useNpanel';
 import type { Host, Sparkline as SparklineData } from '@/lib/api-types';
@@ -18,35 +20,49 @@ import { compactNumber } from '@/lib/format';
 import { siteStatus } from '@/lib/site-status';
 import { cn } from '@/lib/utils';
 
+/** Sites on one page of the list: a screen or two of cards. */
+const PAGE_SIZE = 60;
+
 /**
  * Every site this user manages, laid out as Plausible lays out its list of
  * sites: a card each, with the last 24 hours drawn on it, so which sites are
  * busy — and which have gone quiet — shows before anything is opened.
+ *
+ * A page at a time, searched on the server: a gateway can hold thousands.
  */
 export function HostsPage() {
   useSeoMeta({ title: 'Sites — npanel' });
 
-  const hosts = useHosts();
+  const [search, setSearch] = useState('');
+  const [offset, setOffset] = useState(0);
+  const q = useDebounce(search.trim().toLowerCase(), 250);
+  const hosts = useHosts({ q, limit: PAGE_SIZE, offset });
   const sparklines = useSparklines();
   const errors = useErrorsSummary();
-  const [search, setSearch] = useState('');
 
-  const mine = hosts.data?.hosts ?? [];
+  const shown = hosts.data?.hosts ?? [];
+  const total = hosts.data?.total ?? 0;
   const others = hosts.data?.other_sites ?? [];
-  const needle = search.trim().toLowerCase();
-  const shown = needle ? mine.filter((host) => host.hostname.includes(needle)) : mine;
+
+  // Deleting the last site on the last page leaves nothing past the end.
+  if (hosts.data && offset > 0 && offset >= total) {
+    setOffset(Math.max(0, Math.floor((total - 1) / PAGE_SIZE) * PAGE_SIZE));
+  }
 
   return (
     <div className="space-y-6">
       <PageHeader title="Sites" actions={<AddHostDialog />} />
 
-      {mine.length > 6 && (
+      {(total > 6 || q) && (
         <div className="relative max-w-xs">
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
             type="search"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
             placeholder="Search"
             aria-label="Search sites"
             className="surface rounded-full border-transparent pl-9"
@@ -64,10 +80,10 @@ export function HostsPage() {
         <p className="rounded-xl bg-destructive/10 p-4 text-sm text-destructive">
           {hosts.error instanceof Error ? hosts.error.message : "Couldn't load your sites. Reload the page to try again."}
         </p>
-      ) : !mine.length ? (
+      ) : total === 0 && !q ? (
         <Empty />
       ) : !shown.length ? (
-        <p className="py-16 text-center text-muted-foreground">No sites match “{search.trim()}”.</p>
+        <p className="py-16 text-center text-muted-foreground">No sites match “{q}”.</p>
       ) : (
         <Grid>
           {shown.map((host) => (
@@ -83,8 +99,38 @@ export function HostsPage() {
         </Grid>
       )}
 
+      {total > PAGE_SIZE && <Pages offset={offset} total={total} onChange={setOffset} />}
+
       {others.length > 0 && <OtherSites hostnames={others.map((site) => site.hostname)} />}
     </div>
+  );
+}
+
+/** Which sites are showing, of how many, and the way to the pages either side. */
+function Pages({ offset, total, onChange }: { offset: number; total: number; onChange: (offset: number) => void }) {
+  const last = Math.min(offset + PAGE_SIZE, total);
+
+  return (
+    <nav className="flex items-center justify-between gap-4" aria-label="Pages of sites">
+      <p className="text-sm text-muted-foreground tabular-nums">
+        {(offset + 1).toLocaleString()}–{last.toLocaleString()} of {total.toLocaleString()}
+      </p>
+      <div className="flex gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={offset === 0}
+          onClick={() => onChange(Math.max(0, offset - PAGE_SIZE))}
+        >
+          <ChevronLeft aria-hidden />
+          Previous
+        </Button>
+        <Button variant="outline" size="sm" disabled={last >= total} onClick={() => onChange(offset + PAGE_SIZE)}>
+          Next
+          <ChevronRight aria-hidden />
+        </Button>
+      </div>
+    </nav>
   );
 }
 

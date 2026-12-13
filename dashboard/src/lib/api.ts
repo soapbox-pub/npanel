@@ -8,6 +8,7 @@ import type {
   ErrorSummary,
   Host,
   HostPatch,
+  HostsPage,
   HostVersion,
   Instance,
   IssueDetail,
@@ -119,9 +120,14 @@ export class ApiClient {
     return this.request('GET', `/api/address?address=${encodeURIComponent(address)}`);
   }
 
-  /** Sites this user manages, plus the ones they may only be told the name of. */
-  hosts(): Promise<{ hosts: Host[]; other_sites: PublicSite[] }> {
-    return this.request('GET', '/api/hosts');
+  /**
+   * Sites this user manages, plus the ones they may only be told the name of:
+   * every one, or with `page` a page of them whose names contain `q`.
+   */
+  hosts(page?: HostsPage): Promise<{ hosts: Host[]; total: number; other_sites: PublicSite[] }> {
+    if (!page) return this.request('GET', '/api/hosts');
+    const params = new URLSearchParams({ limit: String(page.limit), offset: String(page.offset), q: page.q });
+    return this.request('GET', `/api/hosts?${params}`);
   }
 
   host(hostname: string): Promise<{ host: Host }> {

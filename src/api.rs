@@ -595,30 +595,48 @@ fn host_summary(host: &Host) -> Map<String, Value> {
     summary
 }
 
-async fn list_hosts(State(deps): State<Deps>, user: AuthUser) -> ApiResult {
+/// Most hosts one page of `GET /api/hosts` holds.
+const MAX_HOSTS_PAGE: i64 = 200;
+
+/// The hosts this user manages: all of them, or with `limit` a page at a
+/// time, narrowed by `q`.
+///
+/// Paged because on a gateway with thousands of sites the whole list is
+/// megabytes, every host's details read to make it, and the dashboard asks
+/// for it every few seconds. Unpaged when `limit` is absent, which is what
+/// dashboards built before paging, still published as nsites, ask for.
+async fn list_hosts(State(deps): State<Deps>, user: AuthUser, Query(query): Query<HashMap<String, String>>) -> ApiResult {
     let public = deps.settings.get().public_site_list;
+    let page = query.contains_key("limit").then(|| (clamp(query.get("limit"), 50, 1, MAX_HOSTS_PAGE), clamp(query.get("offset"), 0, 0, i64::MAX)));
+    let search = query.get("q").map(|q| q.trim().to_lowercase()).unwrap_or_default();
     let (u, previews, tls) = (user.clone(), deps.previews.clone(), deps.tls.clone());
-    let (hosts, others) = deps
+    let (hosts, total, others) = deps
         .db
         .call(move |conn| {
-            let hosts: Vec<Host> = if u.is_admin() {
-                conn.prepare_cached(&format!("SELECT {HOST_COLUMNS} FROM hosts ORDER BY hostname"))?
-                    .query_map([], Host::from_row)?
-                    .collect::<rusqlite::Result<_>>()?
-            } else {
-                conn.prepare_cached(&format!(
-                    "SELECT {HOST_COLUMNS} FROM hosts WHERE id IN (SELECT host_id FROM host_grants WHERE user_pubkey = ?) ORDER BY hostname"
-                ))?
-                .query_map([&u.pubkey], Host::from_row)?
-                .collect::<rusqlite::Result<_>>()?
-            };
+            // Admins see every host, anyone else those granted them. `instr`
+            // rather than `LIKE`, so a `%` or `_` someone types is looked for
+            // rather than matching anything.
+            const FILTER: &str = "(?1 IS NULL OR id IN (SELECT host_id FROM host_grants WHERE user_pubkey = ?1)) AND instr(hostname, ?2) > 0";
+            let grantee = (!u.is_admin()).then_some(u.pubkey.as_str());
+            let total: i64 = conn.prepare_cached(&format!("SELECT COUNT(*) FROM hosts WHERE {FILTER}"))?.query_row(params![grantee, search], |r| r.get(0))?;
+            // SQLite reads a negative limit as none.
+            let (limit, offset) = page.unwrap_or((-1, 0));
+            let hosts: Vec<Host> = conn
+                .prepare_cached(&format!("SELECT {HOST_COLUMNS} FROM hosts WHERE {FILTER} ORDER BY hostname LIMIT ?3 OFFSET ?4"))?
+                .query_map(params![grantee, search, limit, offset], Host::from_row)?
+                .collect::<rusqlite::Result<_>>()?;
+
             // Staff are told what else this gateway serves on the same terms as
-            // the public. Admins have every host already.
-            let others: Vec<String> = if u.is_admin() {
+            // the public. Admins have every host already. It doesn't page with
+            // the hosts it accompanies, so it comes with the first page only.
+            let others: Vec<String> = if u.is_admin() || page.is_some_and(|(_, offset)| offset > 0) {
                 Vec::new()
             } else {
-                let mine: std::collections::HashSet<&str> = hosts.iter().map(|h| h.hostname.as_str()).collect();
-                listed_hosts(conn, public)?.into_iter().map(|h| h.hostname).filter(|h| !mine.contains(h.as_str())).collect()
+                let mine: std::collections::HashSet<String> = conn
+                    .prepare_cached("SELECT hostname FROM hosts WHERE id IN (SELECT host_id FROM host_grants WHERE user_pubkey = ?)")?
+                    .query_map([&u.pubkey], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                listed_hosts(conn, public)?.into_iter().map(|h| h.hostname).filter(|h| !mine.contains(h)).collect()
             };
             // Every host's details in this one trip to the database, rather
             // than a trip per host.
@@ -629,7 +647,7 @@ async fn list_hosts(State(deps): State<Deps>, user: AuthUser) -> ApiResult {
                     Ok((host, details))
                 })
                 .collect::<anyhow::Result<Vec<_>>>()?;
-            Ok((hosts, others))
+            Ok((hosts, total, others))
         })
         .await?;
 
@@ -637,7 +655,7 @@ async fn list_hosts(State(deps): State<Deps>, user: AuthUser) -> ApiResult {
     for (host, details) in hosts {
         list.push(host_json(&deps, &host, details).await?);
     }
-    ok(json!({ "hosts": list, "other_sites": others.into_iter().map(|h| json!({ "hostname": h })).collect::<Vec<_>>() }))
+    ok(json!({ "hosts": list, "total": total, "other_sites": others.into_iter().map(|h| json!({ "hostname": h })).collect::<Vec<_>>() }))
 }
 
 /// `null` and absent are different answers for `pinned_event_id`: one

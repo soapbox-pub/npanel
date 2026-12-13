@@ -104,6 +104,14 @@ export interface Host {
 }
 
 /** Everything about a host that can be changed after it exists. */
+/** One page of `GET /api/hosts`. */
+export interface HostsPage {
+  /** Only hosts whose names contain this. */
+  q: string;
+  limit: number;
+  offset: number;
+}
+
 export interface HostPatch {
   hostname?: string;
   address?: string;

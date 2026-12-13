@@ -17,6 +17,9 @@ it is tagged.
   and watches at most `max_subscription_relays` relays (32 unless changed),
   keeping the configured relays and the ones the most authors list. A gateway
   with thousands of sites finishes a pass in a few dozen queries.
+- The dashboard's list of sites comes a page at a time, searched on the
+  server: `GET /api/hosts` takes `limit`, `offset` and `q`, and says how many
+  there are in `total`. Without `limit` it still returns every host.
 - Adding or retargeting a host fetches its site at once, and the subscription
   is rebuilt a few seconds later for every change that arrived together,
   rather than after each one with a full resync behind it.

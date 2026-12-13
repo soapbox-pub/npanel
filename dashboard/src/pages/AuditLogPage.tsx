@@ -21,7 +21,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { PubkeyLabel } from '@/components/PubkeyLabel';
 import { SiteIcon } from '@/components/SiteIcon';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useAuditLog, useHosts } from '@/hooks/useNpanel';
+import { useAuditLog, useHostIcons } from '@/hooks/useNpanel';
 import { type ActivityKind, type Detail, type Part, describe } from '@/lib/activity';
 import type { AuditEntry } from '@/lib/api-types';
 import { fullDate } from '@/lib/format';
@@ -49,8 +49,7 @@ export function AuditLogPage() {
   useSeoMeta({ title: 'Activity — npanel' });
 
   const entries = useAuditLog();
-  const hosts = useHosts();
-  const icons = new Map((hosts.data?.hosts ?? []).map((host) => [host.hostname, host.preview.icon]));
+  const icons = useHostIcons().data ?? new Map<string, string | null>();
 
   return (
     <div className="space-y-8">
