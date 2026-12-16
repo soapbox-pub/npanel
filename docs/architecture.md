@@ -223,7 +223,12 @@ headers).
 1. **A live subscription** to the configured relays, filtered to the authors and
    kinds of every enabled host. The authors' own write relays (kind 10002) are
    merged in, since that's where they actually publish. New deploys usually
-   land within seconds.
+   land within seconds. A relay that closes the subscription — for too many
+   on one connection, or a rate limit — is asked for it again after fifteen
+   seconds, doubling to ten minutes, and a connection that has said nothing
+   for a minute is pinged and replaced if it doesn't answer: either would
+   otherwise leave new deploys to the resync without anything saying so
+   (`src/nostr/pool.rs`).
 2. **A periodic resync** every `resync_interval` seconds, which re-fetches each
    site's newest manifest. This is the backstop for anything missed during relay
    downtime or a restart.

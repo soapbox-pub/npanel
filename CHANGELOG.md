@@ -6,6 +6,16 @@ it is tagged.
 
 ## [Unreleased]
 
+- New deploys no longer wait for the next resync after a relay stops
+  delivering them. A relay that closed the live subscription — after a
+  reconnect resent everything at once, say, past its limit on subscriptions
+  per connection — had it dropped for good, and a connection that went
+  silent without closing was waited on forever; on shakespeare.wtf, new
+  versions arrived up to ten minutes late, and once four hours. A closed
+  subscription is now asked for again, logged as `relay_subscription_closed`
+  with the relay's reason, and a quiet connection is pinged and replaced
+  when it doesn't answer.
+
 - A site just published no longer waits behind sites that keep failing to
   deploy. Deploys take turns, and a version whose blobs are gone could hold
   the queue for half an hour an attempt; new versions now go first, and a
