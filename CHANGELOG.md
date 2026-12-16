@@ -6,6 +6,13 @@ it is tagged.
 
 ## [Unreleased]
 
+- A relay reachable over only one of IPv4 and IPv6 is connected to. Its
+  addresses were tried in order with one ten-second timeout between them,
+  so on a network where the first family's connections hang, the timeout
+  ran out on it every time: shakespeare.wtf never once reached
+  relay.nsite.lol. Address families now alternate, each address getting
+  three seconds.
+
 - New deploys no longer wait for the next resync after a relay stops
   delivering them. A relay that closed the live subscription — after a
   reconnect resent everything at once, say, past its limit on subscriptions

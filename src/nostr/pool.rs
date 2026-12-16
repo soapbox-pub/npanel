@@ -39,6 +39,11 @@ use crate::log::Logger;
 /// How long a relay with nothing asked of it stays connected.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long one of a relay's addresses gets before the next is tried. A
+/// network that blackholes one family — IPv6 to some hosts, here and there —
+/// lets a connection hang rather than fail, which would otherwise spend the
+/// whole connect timeout on the first address.
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
 
@@ -584,13 +589,14 @@ async fn open(url: &str, public_only: bool) -> Result<Socket, String> {
 
     let mut last_error = String::from("no addresses");
     let mut stream = None;
-    for address in addresses {
-        match tokio::net::TcpStream::connect((address, port)).await {
-            Ok(connected) => {
+    for address in interleave_families(addresses) {
+        match tokio::time::timeout(ATTEMPT_TIMEOUT, tokio::net::TcpStream::connect((address, port))).await {
+            Ok(Ok(connected)) => {
                 stream = Some(connected);
                 break;
             }
-            Err(error) => last_error = error.to_string(),
+            Ok(Err(error)) => last_error = error.to_string(),
+            Err(_) => last_error = format!("{address} timed out"),
         }
     }
     let stream = stream.ok_or(last_error)?;
@@ -600,6 +606,23 @@ async fn open(url: &str, public_only: bool) -> Result<Socket, String> {
         .max_frame_size(Some(MAX_MESSAGE));
     let (ws, _) = tokio_tungstenite::client_async_tls_with_config(url, stream, Some(config), None).await.map_err(|e| e.to_string())?;
     Ok(ws)
+}
+
+/// Addresses in the resolver's order, but alternating between IPv6 and IPv4,
+/// so the other family is the second thing tried rather than the last.
+fn interleave_families(addresses: Vec<std::net::IpAddr>) -> Vec<std::net::IpAddr> {
+    let Some(lead) = addresses.first().map(std::net::IpAddr::is_ipv6) else {
+        return addresses;
+    };
+    let (first, other): (Vec<std::net::IpAddr>, Vec<std::net::IpAddr>) = addresses.iter().partition(|address| address.is_ipv6() == lead);
+    let mut ordered = Vec::with_capacity(addresses.len());
+    let (mut first, mut other) = (first.into_iter(), other.into_iter());
+    loop {
+        match (first.next(), other.next()) {
+            (None, None) => return ordered,
+            (a, b) => ordered.extend(a.into_iter().chain(b)),
+        }
+    }
 }
 
 async fn send_req(ws: &mut Socket, id: &str, filters: &[Filter]) -> bool {
@@ -721,6 +744,15 @@ mod tests {
         assert!(rx.try_recv().is_err());
         drop(received);
         assert_eq!(budget.available_permits(), 1);
+    }
+
+    #[test]
+    fn tries_the_other_address_family_second() {
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        let resolved = vec![ip("2600::1"), ip("2600::2"), ip("2600::3"), ip("1.1.1.1"), ip("1.0.0.1")];
+        assert_eq!(interleave_families(resolved), [ip("2600::1"), ip("1.1.1.1"), ip("2600::2"), ip("1.0.0.1"), ip("2600::3")]);
+        assert_eq!(interleave_families(vec![ip("1.1.1.1")]), [ip("1.1.1.1")]);
+        assert!(interleave_families(vec![]).is_empty());
     }
 
     #[test]
